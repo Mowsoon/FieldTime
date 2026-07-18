@@ -1,0 +1,39 @@
+---
+summary: Export technician timesheet as Excel
+tags:
+  - HR
+parameters:
+  - in: query
+    name: email
+    schema:
+      type: string
+    required: true
+    description: Exact email of the technician
+  - in: query
+    name: start_date
+    schema:
+      type: string
+      format: date
+    required: true
+    description: Start date (YYYY-MM-DD)
+  - in: query
+    name: end_date
+    schema:
+      type: string
+      format: date
+    required: true
+    description: End date (YYYY-MM-DD)
+responses:
+  "200":
+    description: Excel file containing the timesheet
+    content:
+      application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+        schema:
+          type: string
+          format: binary
+  "400":
+    description: Missing or invalid query parameters
+  "404":
+    description: Technician not found
+  "500":
+    description: Internal server error

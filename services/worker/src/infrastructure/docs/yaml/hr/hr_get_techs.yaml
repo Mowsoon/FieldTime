@@ -1,0 +1,9 @@
+---
+summary: Retrieve all active technicians
+tags:
+  - HR
+responses:
+  '200':
+    description: A list of technicians
+  '500':
+    description: Internal server error

@@ -1,0 +1,82 @@
+# Worker HTTP API Reference
+
+> **Diátaxis role: Reference** — every route served by the worker's aiohttp application (`src/infrastructure/handlers/`), its contract, and its authorization requirement. Interactive OpenAPI UI: `/api/v1/docs` (aiohttp-swagger3, specs in `src/infrastructure/docs/yaml/`). How requests reach this API: [Data Flow](../architecture/data-flow.md); auth layers: [Identity & RBAC § Trust boundaries](../infrastructure/identity-and-rbac.md#trust-boundaries-worth-knowing).
+
+## Authorization model
+
+With `SWA_AUTH_ENABLED` (default), `swa_auth_middleware` enforces per-path roles from the `X-MS-CLIENT-PRINCIPAL` header (base64 JSON, `userRoles` list) injected by the Static Web App proxy — mirroring `staticwebapp.config.json`:
+
+| Path prefix | Required role |
+|---|---|
+| `/api/v1/tech/*` | `authenticated` |
+| `/api/v1/hr/planning` | `authenticated` |
+| any other `/api/*` | `fieldtime_rh` |
+| non-`/api` paths | none (middleware pass-through) |
+
+Missing/malformed principal → `401 {"error": "Unauthorized"}`; role absent → `403 {"error": "Forbidden"}`.
+
+> Consequence worth knowing: the Swagger UI path `/api/v1/docs` matches the `/api/*` catch-all, so in production it requires the `fieldtime_rh` role (both at the SWA and in the middleware).
+
+Common error envelope: handlers return either `{"status": "error", "message": …}` (tech/shared) or `{"error": …[, "details": …]}` (hr). All unexpected exceptions are logged with stack trace and returned as a generic 500 — internals never leak.
+
+## Technician routes (`TechHandler`) — role: `authenticated`
+
+### `GET /api/v1/tech/field/state?email=<email>&date=<YYYY-MM-DD>`
+Current day's field events for a technician. `200 {"status":"success","events":[…]}` (event dicts from `TechRepository.get_field_state_events`). `400` missing/invalid params, `404` unknown technician.
+
+### `POST /api/v1/tech/field/time-entry`
+Body: `FieldTimeEntryRequest` — `{email, event_type, date, project_id?}`. Expected `event_type` values are the `RawEventType` enum (`DEPART_MAISON`, `ARRIVEE_SITE`, `DEPART_SITE`, `ARRIVEE_MAISON`). Publishes to `raw_time_entries_queue` (see [messaging reference](servicebus-consumers.md#timeentrycreate-punch-event) — including the server-side timestamp and the hardcoded 0.0 coordinates).
+`202` accepted (French success message), `403` day locked by HR validation, `400` Pydantic validation failure, `500` otherwise.
+
+### `POST /api/v1/tech/field/time-adjustment`
+Body: `ManualTimeAdjustmentMessage` (full schema in the [messaging reference](servicebus-consumers.md#manualtimeadjustmentmessage-day-adjustment-form)). Same status-code semantics as time-entry. `202` on publish.
+
+### `GET /api/v1/tech/auth?email=<email>`
+Existence check used at login: `200 {"is_technician": bool}`; empty email → `{"is_technician": false}` (still 200).
+
+## HR routes (`HRHandler`) — role: `fieldtime_rh` (except planning)
+
+### `GET /api/v1/hr/technicians`
+`200` — array of `Technician` (`{id, name, email, base_latitude, base_longitude}`).
+
+### `POST /api/v1/hr/technicians`
+Body: `TechnicianCreate` — `{name (1–100 chars), email (validated), base_latitude (−90…90), base_longitude (−180…180)}`. `201` with created `Technician`, `400` validation.
+
+### `PUT /api/v1/hr/technicians/{id}`
+Same body as POST. `200` updated `Technician`, `400` bad UUID/body, `404` not found.
+
+### `DELETE /api/v1/hr/technicians/{id}`
+`204`; `400` bad UUID, `404` not found. (DB cascades delete the technician's raw events and timesheets.)
+
+### `GET /api/v1/hr/planning?email=<email>&start_date=<date>&end_date=<date>` — role: `authenticated`
+Merged planning: Lucca leaves + PME appointments (fetched concurrently) reconciled with DB timesheets by `PlanningAggregator`. Accepts `start`/`end` as aliases for `start_date`/`end_date`. `200` — array of planning slot dicts. Unknown email → `200 []` (not 404).
+
+### `GET /api/v1/hr/technicians/{id}/timesheet?date=<YYYY-MM-DD>`
+Daily timesheet events (fetches a 2-day window, extracts the target day via `TimesheetAggregator`). `200` — array of `TimesheetEntry`.
+
+### `PUT /api/v1/hr/technicians/{id}/timesheet/event`
+Body: **array** of `TimesheetEntryUpdate` — `{id, action_type (TimesheetActionType), start_time, end_time?, status (TimesheetStatus), payload?}`. `204` on success, `400` validation.
+
+### `PATCH /api/v1/hr/technicians/{id}/timesheet/validate`
+Body: `{"event_ids": ["<uuid>", …]}`. Marks events VALIDATED. Empty list is a silent no-op. `204`; `400` bad UUIDs.
+
+### `DELETE /api/v1/hr/technicians/{id}/timesheet/event/{event_id}?date=<YYYY-MM-DD>`
+Removes one intervention from a day and lets `TimesheetMutationService` recompute the surrounding entries. `204`; `400` invalid format or mutation rule violated, `403` `ValidatedEventMutationError` (attempting to mutate validated events), `404` no entries for that day.
+
+### `GET /api/v1/hr/timesheet/export?email=<email>&start_date=<date>&end_date=<date>`
+Excel export (openpyxl, generated by `TimesheetExcelExporter` from DB + Lucca + PME data). `200` — `.xlsx` body with `Content-Disposition: attachment; filename="timesheet_<email>_<start>_<end>.xlsx"`. `404` unknown technician, `400` bad dates.
+
+## Shared routes (`SharedHandler`) — role: `fieldtime_rh`
+
+### `POST /api/v1/shared/database-purge`
+Body: `{"start_date": "<date>", "end_date": "<date>", "tech_ids": ["<uuid>", …] | null}` — `null`/absent `tech_ids` means **all technicians**. Deletes timesheet entries in the window. `200 {"status":"success", "deleted_count": n}`; `400` on invalid dates/UUIDs, empty `tech_ids` list, or `start_date > end_date`. Destructive and irreversible — gated only by the RH role.
+
+## Unauthenticated surface
+
+| Route | Server | Notes |
+|---|---|---|
+| `GET /health` | health server on `:9000` | `{"status": "healthy"}` from in-memory state; Terraform liveness probe target; not exposed through SWA |
+
+## OpenAPI spec wiring
+
+Per-route specs are YAML files attached by the `@swagger_from_file` decorator (`swagger_utils.py` injects them as docstrings; a missing file degrades to a `"Documentation missing"` summary rather than failing). Every handler currently references an existing spec file; `GET /api/v1/tech/auth` is documented by `tech_auth.yml` (formerly `tech_check_email.yml`).

@@ -1,0 +1,88 @@
+[tool.poetry]
+name = "fieldtime-worker"
+version = "1.0.0"
+description = "Asynchronous processing worker for FieldTime"
+authors = ["Alban MUNARI"]
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.12"
+azure-servicebus = "^7.12.2"
+azure-identity = "^1.16.0"
+azure-communication-email = "^1.0.0"
+asyncpg = "^0.29.0"
+pydantic = { version = "^2.7.1", extras = ["email"] }
+aiohttp = "^3.9.5"
+aiohttp-swagger3 = "^0.10.0"
+openpyxl = "^3.1.5"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.2.1"
+pytest-asyncio = "^0.23.7"
+pytest-cov = "^5.0.0"
+flake8 = "^7.0.0"
+bandit = "^1.7.8"
+pip-audit = "^2.7.2"
+black = "^24.4.2"
+
+# =============================================================================
+# Code Quality: Linters & Formatters
+# =============================================================================
+flake8-pyproject = "^1.2.4"
+[tool.black]
+line-length = 100
+target-version = ['py312']
+include = '\.pyi?$'
+
+[tool.flake8]
+max-line-length = 100
+max-doc-length = 100
+extend-ignore = ["E203", "W503"]
+exclude = [
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+    "tests/"
+]
+max-complexity = 10
+
+# =============================================================================
+# Security: Static Application Security Testing (SAST)
+# =============================================================================
+[tool.bandit]
+exclude_dirs = ["tests", "features"]
+tests = ["B101", "B102", "B103", "B104", "B105", "B106", "B107"]
+skips = []
+
+# =============================================================================
+# Testing: Framework, Async loop & Coverage constraints
+# =============================================================================
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+filterwarnings = [
+    "ignore::DeprecationWarning:pytest_asyncio.*"
+]
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+omit = [
+    "src/main.py",
+    "src/config.py"
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 100
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "pass"
+]

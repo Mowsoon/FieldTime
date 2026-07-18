@@ -1,0 +1,23 @@
+---
+summary: Retrieve timesheet for a technician.
+tags:
+  - HR
+parameters:
+  - in: path
+    name: id
+    required: true
+    schema:
+      type: string
+      format: uuid
+  - in: query
+    name: date
+    schema:
+      type: string
+      format: date
+responses:
+  '200':
+    description: Timesheet retrieved successfully.
+  '400':
+    description: Missing or invalid parameters.
+  '404':
+    description: Technician not found.

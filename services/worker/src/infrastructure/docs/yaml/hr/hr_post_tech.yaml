@@ -1,0 +1,21 @@
+---
+summary: Add a new technician
+tags:
+  - HR
+requestBody:
+  required: true
+  content:
+    application/json:
+      schema:
+        type: object
+        required: [name, email]
+        properties:
+          name: { type: string }
+          email: { type: string }
+          base_latitude: { type: number }
+          base_longitude: { type: number }
+responses:
+  '201':
+    description: Technician created
+  '400':
+    description: Invalid payload

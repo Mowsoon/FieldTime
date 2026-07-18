@@ -1,0 +1,1 @@
+SELECT * FROM pgaadauth_create_principal('id-fieldtime-prod', false, false);

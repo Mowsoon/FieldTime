@@ -1,0 +1,30 @@
+---
+tags:
+  - HR
+summary: Remove an intervention from a timesheet entry
+description: Remove an intervention from a timesheet entry
+operationId: removeTimesheetIntervention
+parameters:
+  - name: id
+    in: path
+    description: Technician ID
+    required: true
+    schema:
+      type: string
+      format: uuid
+  - name: event_id
+    in: path
+    description: Timesheet entry ID
+    required: true
+    schema:
+      type: string
+      format: uuid
+responses:
+  204:
+    description: Successful operation
+  400:
+    description: Invalid request
+  404:
+    description: Timesheet entry not found
+  500:
+    description: Internal server error

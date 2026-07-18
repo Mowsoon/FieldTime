@@ -1,0 +1,205 @@
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - services/worker/
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - services/worker/
+
+variables:
+  service_connection: 'sc-terraform-FieldTime'
+  acr_server: 'acrfieldtimeprod.azurecr.io'
+  acr_name: 'acrfieldtimeprod'
+  image_repository: 'fieldtime-worker'
+  image_tag: '$(Build.BuildId)'
+  aca_name: 'ca-fieldtime-worker-prod'
+  aca_job_names: 'job-auto-validate job-inactivity-check'
+  resource_group: 'rg-fieldtime-prod'
+  working_dir: 'services/worker'
+  vm_image: 'ubuntu-24.04'
+  python_version: '3.12'
+
+stages:
+  - stage: PythonCI
+    displayName: 'CI: Validation & Quality'
+    jobs:
+      - job: CodeQualityAndSecurity
+        displayName: 'Code Quality & Security'
+        pool:
+          vmImage: '$(vm_image)'
+        steps:
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python $(python_version)'
+            inputs:
+              versionSpec: '$(python_version)'
+          - script: |
+              set -e
+              echo "Installing Poetry v1.8.3..."
+              curl -sSL https://install.python-poetry.org | POETRY_VERSION=1.8.3 python3 -
+              export PATH="$HOME/.local/bin:$PATH"
+
+              echo "Installing export plugin..."
+              poetry self add "poetry-plugin-export==1.8.0"
+
+              cd $(working_dir)
+              poetry install
+
+              echo "Running Black formatting check..."
+              poetry run black --check .
+
+              echo "Running Flake8 linting..."
+              poetry run flake8 .
+
+              echo "Running Bandit security scan..."
+              poetry run bandit -c pyproject.toml -r src
+
+              echo "Running Pip-audit dependency scan..."
+              poetry export --only main --without-hashes -f requirements.txt -o requirements.txt
+              poetry run pip-audit -r requirements.txt
+            displayName: 'Run Linters, Bandit and Pip-audit'
+
+      - job: UnitTestsAndCoverage
+        displayName: 'Unit Tests & Coverage'
+        pool:
+          vmImage: '$(vm_image)'
+        steps:
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python $(python_version)'
+            inputs:
+              versionSpec: '$(python_version)'
+          - script: |
+              set -e
+              echo "Installing Poetry v1.8.3..."
+              curl -sSL https://install.python-poetry.org | POETRY_VERSION=1.8.3 python3 -
+              export PATH="$HOME/.local/bin:$PATH"
+
+              cd $(working_dir)
+              poetry install
+
+              echo "Running Unit Tests with Coverage..."
+              poetry run pytest --cov
+            displayName: 'Run Pytest with Coverage'
+  - stage: DockerCI
+    displayName: 'CI: Package & Container Security'
+    dependsOn: PythonCI
+    condition: succeeded()
+    jobs:
+      - job: BuildAndScan
+        displayName: 'Docker Build, Trivy Scan and Push to ACR'
+        pool:
+          vmImage: '$(vm_image)'
+        steps:
+          - task: AzureCLI@2
+            displayName: 'Docker Build, Scan, and Push via WIF'
+            inputs:
+              azureSubscription: '$(service_connection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -e
+                IMAGE_TAG_URL="$(acr_server)/$(image_repository):$(image_tag)"
+
+                echo "1. Building Docker image locally..."
+                docker build -t $IMAGE_TAG_URL $(working_dir)
+
+                echo "2. Installing Trivy via official script..."
+                curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+
+                echo "3. Running Trivy Security Scan..."
+                trivy image \
+                  --severity HIGH,CRITICAL \
+                  --exit-code 1 \
+                  --ignore-unfixed \
+                  --ignorefile $(working_dir)/.trivyignore \
+                  --no-progress $IMAGE_TAG_URL
+
+                echo "4. Authenticating to Azure Container Registry..."
+                az acr login --name $(acr_name)
+
+                echo "5. Pushing clean image to ACR..."
+                docker push $IMAGE_TAG_URL
+
+  - stage: CD
+    displayName: 'CD: Deploy and Optimize'
+    dependsOn: DockerCI
+    condition: succeeded()
+    jobs:
+      - job: DeployAndUpdate
+        displayName: 'Update ACA and Apply Retention Policy'
+        pool:
+          vmImage: '$(vm_image)'
+        steps:
+          - task: AzureCLI@2
+            displayName: 'Update Azure Container App'
+            inputs:
+              azureSubscription: '$(service_connection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -e
+                echo "Updating Container App $(aca_name) to revision $(image_tag)..."
+                az containerapp update \
+                  --name $(aca_name) \
+                  --resource-group $(resource_group) \
+                  --image $(acr_server)/$(image_repository):$(image_tag)
+
+                for JOB_NAME in $(aca_job_names); do
+                  echo "Updating Container App Job $JOB_NAME to image tag $(image_tag)..."
+                  az containerapp job update \
+                    --name $JOB_NAME \
+                    --resource-group $(resource_group) \
+                    --image $(acr_server)/$(image_repository):$(image_tag)
+                done
+
+          - task: AzureCLI@2
+            displayName: 'ACR Storage Optimization (Retention)'
+            inputs:
+              azureSubscription: '$(service_connection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -e
+                echo "Applying retention policy: Keeping 'latest', the top 5 most recent builds, AND the images currently active on the app and jobs."
+
+                ACTIVE_TAGS=$(az containerapp show -n $(aca_name) -g $(resource_group) --query "properties.template.containers[0].image" -o tsv | awk -F: '{print $2}')
+
+                for JOB_NAME in $(aca_job_names); do
+                  JOB_TAG=$(az containerapp job show -n $JOB_NAME -g $(resource_group) --query "properties.template.containers[0].image" -o tsv | awk -F: '{print $2}')
+                  ACTIVE_TAGS="$ACTIVE_TAGS $JOB_TAG"
+                done
+
+                echo "Currently active tags (app + jobs): $ACTIVE_TAGS"
+
+                ALL_TAGS=$(az acr repository show-tags \
+                  -n $(acr_name) \
+                  --repository $(image_repository) \
+                  --orderby time_desc \
+                  --query "[?@ != 'latest']" \
+                  -o tsv)
+
+                RECENT_KEPT=0
+                DELETED=0
+                for TAG in $ALL_TAGS; do
+                  if echo " $ACTIVE_TAGS " | grep -q " $TAG "; then
+                    echo "Keeping active tag: $(image_repository):$TAG"
+                    continue
+                  fi
+                  RECENT_KEPT=$((RECENT_KEPT + 1))
+                  if [ "$RECENT_KEPT" -le 5 ]; then
+                    continue
+                  fi
+                  echo "Deleting legacy tag: $(image_repository):$TAG"
+                  az acr repository delete -n $(acr_name) --image $(image_repository):$TAG --yes
+                  DELETED=$((DELETED + 1))
+                done
+
+                if [ "$DELETED" -eq 0 ]; then
+                  echo "No old tags found. Retention limit not exceeded."
+                fi

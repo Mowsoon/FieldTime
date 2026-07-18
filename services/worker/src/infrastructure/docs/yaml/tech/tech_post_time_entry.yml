@@ -1,0 +1,26 @@
+---
+summary: Dispatch a standard time entry.
+tags:
+  - Tech
+
+requestBody:
+  required: true
+  content:
+    application/json:
+      schema:
+        type: object
+        required: [email, date, event_type]
+        properties:
+          email: { type: string }
+          date: { type: string, format: date }
+          event_type: { type: string }
+          project_id: { type: string, nullable: true }
+responses:
+  '202':
+    description: Time entry queued.
+  '400':
+    description: Invalid payload.
+  '403':
+    description: Day locked by HR.
+  '500':
+    description: Internal error.

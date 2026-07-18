@@ -1,0 +1,24 @@
+---
+summary: Dispatch a manual time adjustment.
+tags:
+  - Tech
+requestBody:
+  required: true
+  content:
+    application/json:
+      schema:
+        type: object
+        required: [email, date, event_type]
+        properties:
+          email: { type: string }
+          date: { type: string, format: date }
+          event_type: { type: string }
+responses:
+  '202':
+    description: Adjustment queued.
+  '400':
+    description: Invalid payload.
+  '403':
+    description: Day locked by HR.
+  '500':
+    description: Internal error.

@@ -1,0 +1,20 @@
+---
+summary: Retrieve planning data for all technicians
+tags:
+  - HR
+parameters:
+  - in: query
+    name: start_date
+    required: true
+    schema:
+      type: string
+      format: date
+  - in: query
+    name: end_date
+    required: true
+    schema:
+      type: string
+      format: date
+responses:
+  '200':
+    description: Planning data retrieved successfully

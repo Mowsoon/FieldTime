@@ -1,0 +1,26 @@
+---
+summary: Retrieve field state events for a technician.
+tags:
+  - Tech
+parameters:
+  - in: query
+    name: email
+    schema:
+      type: string
+      example: john.doe@example.com
+    required: true
+  - in: query
+    name: date
+    schema:
+      type: string
+      format: date
+
+responses:
+  '200':
+    description: Field state events retrieved successfully.
+  '400':
+    description: Missing or invalid parameters.
+  '404':
+    description: Technician not found.
+  '500':
+    description: Internal server error.

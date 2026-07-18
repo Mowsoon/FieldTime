@@ -1,0 +1,43 @@
+{
+  "navigationFallback": {
+    "rewrite": "/index.html",
+    "exclude": ["/assets/*", "/*.{css,scss,js,png,gif,ico,jpg,svg,webmanifest}", "/.auth/*"]
+  },
+  "routes": [
+    {
+      "route": "/.auth/login/aad",
+      "allowedRoles": ["anonymous", "authenticated"]
+    },
+    {
+      "route": "/.auth/logout",
+      "allowedRoles": ["anonymous", "authenticated"]
+    },
+    {
+      "route": "/api/v1/tech/*",
+      "allowedRoles": ["authenticated"]
+    },
+    {
+      "route": "/api/v1/hr/planning",
+      "allowedRoles": ["authenticated"]
+    },
+    {
+      "route": "/api/*",
+      "allowedRoles": ["fieldtime_rh"]
+    },
+    {
+      "route": "/*",
+      "allowedRoles": ["anonymous", "authenticated"]
+    }
+  ],
+  "responseOverrides": {
+    "401": {
+      "statusCode": 401
+    },
+    "403": {
+      "statusCode": 403
+    }
+  },
+  "globalHeaders": {
+    "Content-Security-Policy": "default-src 'self' https://login.microsoftonline.com https://identity.7.azurestaticapps.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://identity.7.azurestaticapps.net; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.azurestaticapps.net"
+  }
+}

@@ -1,0 +1,28 @@
+---
+summary: Validate a timesheet event.
+tags:
+  - HR
+parameters:
+  - in: path
+    name: id
+    required: true
+    schema:
+      type: string
+      format: uuid
+requestBody:
+  required: true
+  content:
+    application/json:
+      schema:
+        type: object
+        properties:
+          event_ids:
+            type: array
+            items:
+              type: string
+              format: uuid
+responses:
+  '204':
+    description: Timesheet validated successfully.
+  '400':
+    description: Validation error.

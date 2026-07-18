@@ -1,0 +1,34 @@
+---
+summary: Purge timesheet entries for given technicians and period (Testing only).
+tags:
+  - Shared
+requestBody:
+  required: true
+  content:
+    application/json:
+      schema:
+        type: object
+        required:
+          - start_date
+          - end_date
+        properties:
+          tech_ids:
+            type: array
+            nullable: true
+            description: Technician UUIDs to purge. Null or omitted means all technicians.
+            items:
+              type: string
+              format: uuid
+          start_date:
+            type: string
+            format: date
+          end_date:
+            type: string
+            format: date
+responses:
+  '200':
+    description: Timesheet entries purged successfully.
+  '400':
+    description: Invalid payload (missing dates, bad format, or empty tech_ids list).
+  '500':
+    description: Internal error.

@@ -1,0 +1,74 @@
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - database/migrations_app/
+      - database/migrations_system/
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - database/migrations_app/
+      - database/migrations_system/
+
+variables:
+  service_connection: 'sc-terraform-FieldTime'
+  db_host: 'psql-fieldtime-prod.postgres.database.azure.com'
+  db_name: 'fieldtime'
+  flyway_version: '10.14.0'
+  vm_image: 'ubuntu-24.04'
+
+stages:
+  - stage: MigrateDatabase
+    displayName: 'Database Schema Migration'
+    jobs:
+      - job: FlywayMigrate
+        displayName: 'Execute Flyway Migrations'
+        pool:
+          vmImage: '$(vm_image)'
+        steps:
+          - task: AzureCLI@2
+            displayName: 'Generate Entra ID Token and Run Flyway'
+            inputs:
+              azureSubscription: '$(service_connection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -e
+
+                echo "1. Fetching current Service Principal Application ID..."
+                SPN_CLIENT_NAME=$(az ad sp show --id $(az account show --query user.name -o tsv) --query displayName -o tsv)
+
+                echo "2. Generating short-lived Entra ID Access Token for PostgreSQL..."
+                PG_TOKEN=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
+
+                if [ -z "$PG_TOKEN" ]; then
+                  echo "Error: Failed to retrieve Entra ID token."
+                  exit 1
+                fi
+
+                echo "3. Installing Flyway CLI v$(flyway_version)..."
+                curl -sL https://repo1.maven.org/maven2/org/flywaydb/flyway-commandline/$(flyway_version)/flyway-commandline-$(flyway_version)-linux-x64.tar.gz | tar xvz
+                sudo ln -s $(pwd)/flyway-$(flyway_version)/flyway /usr/local/bin
+
+                echo "4. Executing System Database Migrations (Roles)..."
+                flyway \
+                  -url="jdbc:postgresql://$(db_host):5432/postgres?sslmode=require" \
+                  -user="${SPN_CLIENT_NAME}" \
+                  -password="${PG_TOKEN}" \
+                  -locations="filesystem:database/migrations_system" \
+                  migrate
+
+                echo "5. Executing Application Database Migrations (Schema & Grants)..."
+                flyway \
+                  -url="jdbc:postgresql://$(db_host):5432/$(db_name)?sslmode=require" \
+                  -user="${SPN_CLIENT_NAME}" \
+                  -password="${PG_TOKEN}" \
+                  -locations="filesystem:database/migrations_app" \
+                  -schemas="public,api" \
+                  migrate

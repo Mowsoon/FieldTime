@@ -1,0 +1,164 @@
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - terraform/
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - terraform/
+
+variables:
+  # ---------------------------------------------------------------------------
+  # 1. Pipeline & Application Variables
+  # ---------------------------------------------------------------------------
+  tf_version: '1.8.5'
+  tf_working_dir: 'terraform/environments/prod'
+  service_connection: 'sc-terraform-FieldTime'
+  backend_rg: 'rg-fieldtime-prod'
+  backend_sa: 'stfieldtimetfstate'
+  backend_container: 'tfstate'
+  backend_key: 'prod.terraform.tfstate'
+  vmImage: 'ubuntu-24.04'
+  checkov_skip_checks: 'CKV_AZURE_41,CKV_AZURE_59,CKV2_AZURE_33,CKV2_AZURE_1,CKV2_AZURE_41,CKV_AZURE_33,CKV2_AZURE_21,CKV2_AZURE_38,CKV2_AZURE_57,CKV_AZURE_109,CKV_AZURE_189,CKV2_AZURE_32,CKV_AZURE_139,CKV_AZURE_163,CKV_AZURE_164,CKV_AZURE_165,CKV_AZURE_166,CKV_AZURE_167,CKV_AZURE_233,CKV_AZURE_237,CKV_AZURE_199,CKV_AZURE_201,CKV_AZURE_204,CKV2_AZURE_26,CKV_AZURE_136,CKV_AZURE_202'
+
+
+  # ---------------------------------------------------------------------------
+  # 2. System / Terraform Provider Environment Variables
+  # ---------------------------------------------------------------------------
+  ARM_USE_OIDC: 'true'
+  ARM_USE_AZUREAD: 'true'
+
+stages:
+  - stage: ValidateAndPlan
+    displayName: 'Validate and Plan'
+    jobs:
+      - job: PreChecksAndPlan
+        displayName: 'Format, Lint, SAST, and Plan'
+        pool:
+          vmImage: '$(vmImage)'
+        steps:
+          - task: TerraformInstaller@1
+            displayName: 'Install Terraform $(tf_version)'
+            inputs:
+              terraformVersion: '$(tf_version)'
+
+          - task: Bash@3
+            displayName: 'Check Formatting'
+            inputs:
+              targetType: 'inline'
+              script: |
+                set -e
+                cd $(tf_working_dir)
+                terraform fmt -check -recursive
+
+          - task: Bash@3
+            displayName: 'Run TFLint'
+            inputs:
+              targetType: 'inline'
+              script: |
+                set -e
+                curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+                cd $(tf_working_dir)
+                tflint --init
+                tflint
+
+          - task: Bash@3
+            displayName: 'Run Checkov'
+            inputs:
+              targetType: 'inline'
+              script: |
+                set -e
+                pip install checkov
+                cd $(tf_working_dir)
+                checkov -d . --skip-check $(checkov_skip_checks)
+
+          - task: AzureCLI@2
+            displayName: 'Terraform Init and Plan'
+            inputs:
+              azureSubscription: '$(service_connection)'
+              addSpnToEnvironment: true
+              useGlobalConfig: true
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -e
+                export ARM_CLIENT_ID=$servicePrincipalId
+                export ARM_OIDC_TOKEN=$idToken
+                export ARM_TENANT_ID=$tenantId
+                export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+                
+                cd $(tf_working_dir)
+                
+                terraform init \
+                  -backend-config="resource_group_name=$(backend_rg)" \
+                  -backend-config="storage_account_name=$(backend_sa)" \
+                  -backend-config="container_name=$(backend_container)" \
+                  -backend-config="key=$(backend_key)"
+                
+                terraform validate
+                
+                terraform plan -out=tfplan -input=false
+                
+                rm -rf .terraform/providers
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Deterministic Terraform Artifact'
+            inputs:
+              targetPath: '$(System.DefaultWorkingDirectory)/terraform'
+              artifact: 'tf-artifact'
+              publishLocation: 'pipeline'
+
+  - stage: Apply
+    displayName: 'Apply'
+    dependsOn: ValidateAndPlan
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: TerraformApply
+        displayName: 'Terraform Apply'
+        environment: 'prod-infrastructure'
+        pool:
+          vmImage: '$(vmImage)'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: 'tf-artifact'
+                  displayName: 'Download Terraform Artifact'
+
+                - task: TerraformInstaller@1
+                  displayName: 'Install Terraform $(tf_version)'
+                  inputs:
+                    terraformVersion: '$(tf_version)'
+
+                - task: AzureCLI@2
+                  displayName: 'Terraform Init and Apply'
+                  inputs:
+                    azureSubscription: '$(service_connection)'
+                    addSpnToEnvironment: true
+                    useGlobalConfig: true
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      set -e
+                      export ARM_CLIENT_ID=$servicePrincipalId
+                      export ARM_OIDC_TOKEN=$idToken
+                      export ARM_TENANT_ID=$tenantId
+                      export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+                      
+                      cd $(Pipeline.Workspace)/tf-artifact/environments/prod
+                      
+                      terraform init \
+                        -backend-config="resource_group_name=$(backend_rg)" \
+                        -backend-config="storage_account_name=$(backend_sa)" \
+                        -backend-config="container_name=$(backend_container)" \
+                        -backend-config="key=$(backend_key)"
+                      
+                      terraform apply -input=false tfplan

@@ -1,0 +1,16 @@
+---
+summary: Remove a technician (soft delete)
+tags:
+  - HR
+parameters:
+  - in: path
+    name: id
+    required: true
+    schema:
+      type: string
+      format: uuid
+responses:
+  '204':
+    description: Technician deleted successfully
+  '404':
+    description: Technician not found

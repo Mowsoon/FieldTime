@@ -1,0 +1,25 @@
+---
+summary: Check if a technician exists
+description: Check if a technician exists
+tags:
+  - Technician
+parameters:
+  - in: query
+    name: email
+    schema:
+      type: string
+    required: true
+responses:
+  200:
+    description: Success
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            is_technician:
+              type: boolean
+  400:
+    description: Bad Request
+  500:
+    description: Internal Server Error
